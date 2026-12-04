@@ -1,0 +1,92 @@
+# Simulates one batch of cases (batches/<name>/*.tgz) on GitHub's machines, one machine per shard,
+# then commits all the drag results to results/<name>.tgz.
+# Start it from the Actions tab: "Run batch" > Run workflow, and enter the batch folder name.
+name: Run batch
+
+on:
+  workflow_dispatch:
+    inputs:
+      batch:
+        description: 'Batch folder under batches/'
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  BATCH: ${{ inputs.batch }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.list.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: batches
+      - id: list
+        run: |
+          case "$BATCH" in *[!A-Za-z0-9._-]*|'') echo "bad batch name"; exit 1;; esac
+          ls "batches/$BATCH"/*.tgz > /dev/null
+          echo "shards=$(cd "batches/$BATCH" && ls *.tgz | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+
+  simulate:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack the cases
+        run: mkdir work && tar xzf "batches/$BATCH/${{ matrix.shard }}" -C work && ls work
+      - name: Download OpenFOAM
+        run: docker pull opencfd/openfoam-default:2406
+      - name: Run the simulations
+        run: sh run_cases.sh work "$(nproc)"
+      - name: Keep the results, not the meshes
+        if: always()
+        run: |
+          cd work
+          for c in */; do
+            [ -f "$c/DONE" ] && echo "${c%/}: $(( $(cat "$c/DONE") / 60 )) min, $(grep -m1 'cells:' "$c"log.checkMesh)"
+            if [ -f "$c/FAILED" ]; then
+              echo "::group::${c%/} failed: logs"
+              for f in "$c"run.log "$c"log.*; do [ -f "$f" ] && { echo "===== $f"; tail -n 40 "$f"; }; done
+              echo "::endgroup::"
+            fi
+          done
+          find . \( -name DONE -o -name FAILED -o -name 'coefficient*.dat' -o -name 'log.checkMesh' -o -name 'log.simpleFoam' -o -name 'log.snappyHexMesh' \) > ../keep.txt
+          tar czf "../result.tgz" -T ../keep.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-${{ strategy.job-index }}
+          path: result.tgz
+          retention-days: 7
+
+  gather:
+    needs: simulate
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          path: parts
+      - name: Commit the results
+        run: |
+          mkdir -p merged results
+          for f in parts/*/result.tgz; do tar xzf "$f" -C merged; done
+          tar czf "results/$BATCH.tgz" -C merged .
+          echo "done: $(ls merged/*/DONE 2>/dev/null | wc -l)  failed: $(ls merged/*/FAILED 2>/dev/null | wc -l)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "results/$BATCH.tgz"
+          git commit -m "Results for batch $BATCH"
+          for i in 1 2 3; do git pull --rebase -q && git push && break; sleep 5; done
