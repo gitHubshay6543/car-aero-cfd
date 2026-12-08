@@ -80,13 +80,4 @@ jobs:
           pattern: result-*
           path: parts
       - name: Commit the results
-        run: |
-          mkdir -p merged results
-          for f in parts/*/result.tgz; do tar xzf "$f" -C merged; done
-          tar czf "results/$BATCH.tgz" -C merged .
-          echo "done: $(ls merged/*/DONE 2>/dev/null | wc -l)  failed: $(ls merged/*/FAILED 2>/dev/null | wc -l)"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "results/$BATCH.tgz"
-          git commit -m "Results for batch $BATCH"
-          for i in 1 2 3; do git pull --rebase -q && git push && break; sleep 5; done
+        run: sh gather.sh "$BATCH" parts
