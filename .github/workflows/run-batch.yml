@@ -37,7 +37,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 20
+      max-parallel: 17   # GitHub allows 20 jobs at once per account; leave 3 free for other workflows
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
