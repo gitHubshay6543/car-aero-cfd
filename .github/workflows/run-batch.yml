@@ -60,7 +60,7 @@ jobs:
               echo "::endgroup::"
             fi
           done
-          find . \( -name DONE -o -name FAILED -o -name 'coefficient*.dat' -o -name 'log.checkMesh' -o -name 'log.simpleFoam' -o -name 'log.snappyHexMesh' \) > ../keep.txt
+          find . \( -name DONE -o -name FAILED -o -name 'coefficient*.dat' -o -name 'log.checkMesh' -o -name 'log.simpleFoam' -o -name 'log.snappyHexMesh' -o -name 'log.pimpleFoam' \) > ../keep.txt
           tar czf "../result.tgz" -T ../keep.txt
       - uses: actions/upload-artifact@v4
         if: always()
